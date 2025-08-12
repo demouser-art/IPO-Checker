@@ -6,6 +6,7 @@ import { Provider as PaperProvider, TextInput, Button, List, Snackbar } from "re
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { StatusBar } from "expo-status-bar";
 import { api, getBaseUrl } from "./utils/api";
+import { scrapeAllotment } from "./utils/scrape";
 
 const STORAGE_KEY = "@ipo_checker_pans";
 
@@ -61,19 +62,18 @@ export default function App() {
   }, [pans, savePans]);
 
   const checkAllotment = useCallback(async (value) => {
-    const base = getBaseUrl();
-    if (!base) {
-      setError("API base URL not set. Define EXPO_PUBLIC_API_BASE_URL to enable checks.");
-      return;
-    }
     setLoading(true);
     setError("");
     setResult(null);
     try {
-      // Replace the below endpoint with your backend endpoint that performs scraping.
-      // Doing scraping directly from the app can be blocked by CORS on web.
-      const { data } = await api.get(`/check?pan=${encodeURIComponent(value)}`);
-      setResult({ pan: value, data });
+      const base = getBaseUrl();
+      if (base) {
+        const { data } = await api.get(`/check?pan=${encodeURIComponent(value)}`);
+        setResult({ pan: value, data, mode: "backend" });
+      } else {
+        const data = await scrapeAllotment(value);
+        setResult({ pan: value, data, mode: "direct" });
+      }
     } catch (e) {
       console.warn("Check failed", e?.message || e);
       setError(e?.response?.data?.message || e?.message || "Something went wrong");
