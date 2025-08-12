@@ -8,6 +8,7 @@ import { StatusBar } from "expo-status-bar";
 import { scrapeAllotment, fetchRegistrarPage } from "./utils/scrape";
 import { REGISTRARS } from "./utils/registrars";
 import RegistrarModal from "./components/RegistrarModal";
+import HistoryModal from "./components/HistoryModal";
 import { getRegistrarConfig } from "./utils/registrarConfigs";
 import * as Clipboard from "expo-clipboard";
 import * as FileSystem from "expo-file-system";
@@ -28,6 +29,9 @@ export default function App() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalRegistrarId, setModalRegistrarId] = useState(null);
+
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyPan, setHistoryPan] = useState(null);
 
   const [themeMode, setThemeMode] = useState("light");
 
@@ -205,6 +209,9 @@ export default function App() {
                   <Button compact onPress={() => doCheck(item)} disabled={loading}>
                     Check
                   </Button>
+                  <Button compact onPress={() => { setHistoryPan(item); setHistoryOpen(true); }}>
+                    History
+                  </Button>
                   <Button compact onPress={() => removePan(item)} color="red">
                     Delete
                   </Button>
@@ -260,6 +267,15 @@ export default function App() {
           pan={pan}
           config={getRegistrarConfig(modalRegistrarId)}
           onParsed={onParsedFromModal}
+        />
+      )}
+
+      {/* History Modal */}
+      {historyOpen && historyPan && (
+        <HistoryModal
+          visible={historyOpen}
+          onClose={() => setHistoryOpen(false)}
+          pan={historyPan}
         />
       )}
     </PaperProvider>
