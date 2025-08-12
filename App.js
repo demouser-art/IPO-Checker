@@ -2,10 +2,10 @@ import "react-native-gesture-handler";
 import "react-native-reanimated";
 import React, { useEffect, useState, useCallback } from "react";
 import { View, Platform, StyleSheet, FlatList, Linking, ScrollView, Alert } from "react-native";
-import { Provider as PaperProvider, TextInput, Button, List, Snackbar, MD3LightTheme, MD3DarkTheme, Switch } from "react-native-paper";
+import { Provider as PaperProvider, TextInput, Button, List, Snackbar, MD3LightTheme, MD3DarkTheme, Switch, Divider } from "react-native-paper";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { StatusBar } from "expo-status-bar";
-import { scrapeAllotment, fetchRegistrarPage } from "./utils/scrape";
+import { fetchRegistrarPage } from "./utils/scrape";
 import { REGISTRARS } from "./utils/registrars";
 import RegistrarModal from "./components/RegistrarModal";
 import BatchModal from "./components/BatchModal";
@@ -167,10 +167,32 @@ export default function App() {
 
   const renderPan = useCallback((p) => {
     if (!maskOn) return p;
-    // mask middle of PAN
     if (p.length < 10) return p.replace(/.(?=.{2})/g, '*');
     return p.slice(0,3) + '*****' + p.slice(-2);
   }, [maskOn]);
+
+  const renderStructuredResult = (data) => {
+    if (data?.objects && data.objects.length > 0) {
+      return (
+        <List.Section>
+          <List.Subheader>Parsed Table</List.Subheader>
+          <ScrollView style={{ maxHeight: 280 }}>
+            {data.objects.map((obj, idx) => (
+              <List.Item key={idx} title={`Row ${idx+1}`} description={JSON.stringify(obj)} />
+            ))}
+          </ScrollView>
+        </List.Section>
+      );
+    }
+    return (
+      <List.Section>
+        <List.Subheader>Summary</List.Subheader>
+        <ScrollView style={{ maxHeight: 280 }}>
+          <List.Item title={typeof data === 'string' ? data : (data?.summary || '')} />
+        </ScrollView>
+      </List.Section>
+    );
+  };
 
   return (
     <PaperProvider theme={theme}>
@@ -225,7 +247,7 @@ export default function App() {
           renderItem={({ item }) => (
             <List.Item
               title={renderPan(item)}
-              description={result?.pan === item ? JSON.stringify(result.data) : undefined}
+              description={result?.pan === item ? (result?.data?.summary || JSON.stringify(result.data)) : undefined}
               onPress={() => doCheck(item)}
               right={() => (
                 <View style={{ flexDirection: "row" }}>
@@ -266,12 +288,11 @@ export default function App() {
         />
 
         {!!result && (
-          <List.Section>
-            <List.Subheader>Result ({result.mode})</List.Subheader>
-            <ScrollView style={{ maxHeight: 240 }}>
-              <List.Item title={typeof result.data === "string" ? result.data : JSON.stringify(result.data)} />
-            </ScrollView>
-          </List.Section>
+          <>
+            <Divider style={{ marginVertical: 8 }} />
+            <List.Subheader>Result ({result.mode}) — {result.pan || ''}</List.Subheader>
+            {renderStructuredResult(result.data)}
+          </>
         )}
 
         {!!error && (

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState, useCallback } from "react";
 import { Modal, Platform, View, ScrollView, Linking } from "react-native";
 import { Button, List, TextInput } from "react-native-paper";
 import { WebView } from "react-native-webview";
+import { getRegistrarLastIpo, setRegistrarLastIpo } from "../utils/storage";
 
 export default function RegistrarModal({ visible, onClose, config, pan, onParsed }){
   const webRef = useRef(null);
@@ -15,25 +16,31 @@ export default function RegistrarModal({ visible, onClose, config, pan, onParsed
   useEffect(() => {
     if (!visible) return;
     (async () => {
+      if (config?.id) {
+        const last = await getRegistrarLastIpo(config.id);
+        if (last) setSelectedIpo(last);
+      }
       if (!config?.fetchOptions) return;
       setLoading(true);
       try {
         const opts = await config.fetchOptions();
         setIpoOptions(opts);
-        if (opts[0]?.text) setSelectedIpo(opts[0].text);
+        if (!selectedIpo && opts[0]?.text) setSelectedIpo(opts[0].text);
       } catch (e) {
-        // ignore; user can operate page manually
+        // ignore; manual
       } finally {
         setLoading(false);
       }
     })();
   }, [visible, config]);
 
-  const handleAuto = useCallback(() => {
+  const handleAuto = useCallback(async () => {
     if (!webRef.current) return;
-    const script = config.buildInjectScript({ pan: localPan, ipoText: selectedIpo });
+    const useIpo = selectedIpo || (ipoOptions[0]?.text || "");
+    const script = config.buildInjectScript({ pan: localPan, ipoText: useIpo });
+    await setRegistrarLastIpo(config.id, useIpo);
     webRef.current.injectJavaScript(script);
-  }, [config, localPan, selectedIpo]);
+  }, [config, localPan, selectedIpo, ipoOptions]);
 
   const onMessage = useCallback((e) => {
     try {
@@ -70,11 +77,9 @@ export default function RegistrarModal({ visible, onClose, config, pan, onParsed
               />
             ))}
           </ScrollView>
-          <View style={{ flexDirection: 'row', marginTop: 8 }}>
+          <View style={{ flexDirection: 'row', marginTop: 8, flexWrap: 'wrap', gap: 8 }}>
             <Button mode="outlined" onPress={onClose} style={{ marginRight: 8 }}>Close</Button>
             <Button mode="contained" onPress={handleAuto} loading={loading}>Fill & Submit</Button>
-          </View>
-          <View style={{ flexDirection: 'row', marginTop: 8 }}>
             <Button mode="text" onPress={() => webRef.current && webRef.current.goBack()}>Back</Button>
             <Button mode="text" onPress={() => webRef.current && webRef.current.goForward()}>Forward</Button>
             <Button mode="text" onPress={() => webRef.current && webRef.current.reload()}>Reload</Button>
@@ -88,6 +93,8 @@ export default function RegistrarModal({ visible, onClose, config, pan, onParsed
             injectedJavaScript={config.buildInjectScript({ pan: localPan, ipoText: selectedIpo })}
             javaScriptEnabled
             domStorageEnabled
+            thirdPartyCookiesEnabled
+            sharedCookiesEnabled
             startInLoadingState
             originWhitelist={["*"]}
             onError={(e) => console.warn('WebView error', e.nativeEvent?.description)}

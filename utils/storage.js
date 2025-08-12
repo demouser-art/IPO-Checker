@@ -4,6 +4,7 @@ const PANS_KEY = "@ipo_checker_pans";
 const HISTORY_KEY = "@ipo_checker_history_v1";
 const THEME_KEY = "@ipo_checker_theme";
 const MASK_KEY = "@ipo_checker_mask";
+const REG_PREFS_KEY = "@ipo_checker_reg_prefs"; // { [registrarId]: { lastIpo: string } }
 
 export async function getPans() {
   const raw = await AsyncStorage.getItem(PANS_KEY);
@@ -52,12 +53,27 @@ export async function setMask(on) {
   await AsyncStorage.setItem(MASK_KEY, on ? '1' : '0');
 }
 
+export async function getRegistrarPrefs() {
+  const raw = await AsyncStorage.getItem(REG_PREFS_KEY);
+  return raw ? JSON.parse(raw) : {};
+}
+export async function setRegistrarLastIpo(registrarId, ipoText) {
+  const prefs = await getRegistrarPrefs();
+  prefs[registrarId] = { ...(prefs[registrarId] || {}), lastIpo: ipoText };
+  await AsyncStorage.setItem(REG_PREFS_KEY, JSON.stringify(prefs));
+}
+export async function getRegistrarLastIpo(registrarId) {
+  const prefs = await getRegistrarPrefs();
+  return prefs[registrarId]?.lastIpo || "";
+}
+
 export async function exportAll() {
   const pans = await getPans();
   const history = await getHistory();
   const theme = await getTheme();
   const mask = await getMask();
-  return JSON.stringify({ pans, history, theme, mask }, null, 2);
+  const prefs = await getRegistrarPrefs();
+  return JSON.stringify({ pans, history, theme, mask, prefs }, null, 2);
 }
 export async function importAll(jsonStr) {
   const data = JSON.parse(jsonStr);
@@ -65,4 +81,5 @@ export async function importAll(jsonStr) {
   if (data.history && typeof data.history === "object") await AsyncStorage.setItem(HISTORY_KEY, JSON.stringify(data.history));
   if (typeof data.theme === 'string') await setTheme(data.theme);
   if (typeof data.mask === 'boolean') await setMask(data.mask);
+  if (data.prefs && typeof data.prefs === 'object') await AsyncStorage.setItem(REG_PREFS_KEY, JSON.stringify(data.prefs));
 }

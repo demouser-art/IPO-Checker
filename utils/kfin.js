@@ -1,5 +1,6 @@
 import axios from "axios";
 import * as cheerio from "cheerio";
+import { parseHtmlToStructured } from "./parse";
 
 const KFIN_URL = "https://kosmic.kfintech.com/ipostatus";
 
@@ -12,7 +13,6 @@ export async function fetchKfinIpoOptions() {
   });
   const $ = cheerio.load(res.data);
 
-  // Heuristic: find a select that has multiple IPO-like options (ignore empty/placeholder)
   let bestSelect = null;
   $("select").each((_, el) => {
     const options = $(el).find("option");
@@ -57,21 +57,21 @@ export function buildKfinInjectScript({ pan, ipoText }) {
         return !!input;
       }
       function trySubmit(){
-        var btn = Array.from(document.querySelectorAll('button, input[type="submit"], a')).find(x=>/submit|search|view|status/i.test(x.innerText||x.value||''));
+        var btn = Array.from(document.querySelectorAll('button, input[type="submit"], a, input[type="button"]')).find(x=>/submit|search|view|status|go|check|get|find/i.test((x.innerText||x.value||'').toLowerCase()));
         if(btn){ clickEl(btn); return true; }
         return false;
       }
       function extract(){
-        var resultRoot = document.querySelector('#result, .result, #ctl00_ContentPlaceHolder1_pnlStatus, table, .status');
+        var resultRoot = document.querySelector('#result, .result, #ctl00_ContentPlaceHolder1_pnlStatus, table, .status, #status');
         var html = resultRoot ? resultRoot.outerHTML : document.body.innerHTML;
         try { window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({type:'kfinResult', html: html.slice(0, 200000)})); } catch(e){}
       }
       var n=0; var t=setInterval(function(){
         n++;
-        var ok1 = pickIpo();
+        pickIpo();
         var ok2 = fillPan();
         if (ok2) { trySubmit(); }
-        if (n>10) { clearInterval(t); setTimeout(extract, 1500); }
+        if (n>12) { clearInterval(t); setTimeout(extract, 1800); }
       }, 700);
     })();
     true;
@@ -79,24 +79,5 @@ export function buildKfinInjectScript({ pan, ipoText }) {
 }
 
 export function parseKfinResult(html){
-  try{
-    const $ = cheerio.load(html || "");
-    // Attempt to find a table with allotment info
-    let text = "";
-    const firstTable = $("table").first();
-    if (firstTable.length){
-      const headers = [];
-      firstTable.find("tr").each((i, row)=>{
-        const cols = [];
-        $(row).find("th,td").each((j, cell)=>{ cols.push($(cell).text().trim()); });
-        if(cols.join("").length>0){ text += cols.join(" | ") + "\n"; }
-      });
-      if (text) return { ok: true, summary: text.trim() };
-    }
-    // Fallback: grab visible text
-    const visible = $("body").text().replace(/\s+/g,' ').trim();
-    return { ok: !!visible, summary: visible.slice(0, 1000) };
-  }catch(e){
-    return { ok: false, error: String(e.message||e) };
-  }
+  return parseHtmlToStructured(html);
 }
