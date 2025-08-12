@@ -24,7 +24,8 @@
     "react-native-paper": "^5.10.1",
     "@expo/vector-icons": "^14.0.0",
     "axios": "^1.4.0",
-    "cheerio": "^1.0.0-rc.12"
+    "cheerio": "^1.0.0-rc.12",
+    "react-native-webview": "^13.8.6"
   },
   "devDependencies": {
     "@babel/core": "^7.23.0",

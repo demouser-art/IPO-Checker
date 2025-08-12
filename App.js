@@ -1,12 +1,13 @@
 import "react-native-gesture-handler";
 import "react-native-reanimated";
-import React, { useEffect, useState, useCallback } from "react";
-import { View, Platform, StyleSheet, FlatList, Linking } from "react-native";
+import React, { useEffect, useState, useCallback, useRef } from "react";
+import { View, Platform, StyleSheet, FlatList, Linking, Modal } from "react-native";
 import { Provider as PaperProvider, TextInput, Button, List, Snackbar } from "react-native-paper";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { StatusBar } from "expo-status-bar";
 import { scrapeAllotment, fetchRegistrarPage } from "./utils/scrape";
 import { REGISTRARS } from "./utils/registrars";
+import { WebView } from "react-native-webview";
 
 const STORAGE_KEY = "@ipo_checker_pans";
 
@@ -20,6 +21,11 @@ export default function App() {
   const [error, setError] = useState("");
   const [snack, setSnack] = useState("");
   const [selectedRegistrar, setSelectedRegistrar] = useState(REGISTRARS[0]?.id || "");
+
+  // KFin helper modal state
+  const [showKfin, setShowKfin] = useState(false);
+  const [kfinPan, setKfinPan] = useState("");
+  const webviewRef = useRef(null);
 
   useEffect(() => {
     (async () => {
@@ -63,6 +69,16 @@ export default function App() {
   }, [pans, savePans]);
 
   const doCheck = useCallback(async (value) => {
+    if (selectedRegistrar === "kfintech") {
+      if (Platform.OS === "web") {
+        Linking.openURL("https://kosmic.kfintech.com/ipostatus");
+        return;
+      }
+      setKfinPan(value);
+      setShowKfin(true);
+      return;
+    }
+
     setLoading(true);
     setError("");
     setResult(null);
@@ -93,6 +109,25 @@ export default function App() {
       setLoading(false);
     }
   }, []);
+
+  const kfinInjectedScript = useCallback(() => {
+    const safePan = (kfinPan || "").replace(/'/g, "\'");
+    return `
+      (function(){
+        function setVal(el, val){ if(!el) return; el.value = val; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); }
+        function tryFill(){
+          var input = document.querySelector('input[name*=PAN i], input[id*=PAN i], input[placeholder*=PAN i], input[type="text"]');
+          setVal(input, '${safePan}');
+          // Try choose PAN mode if present
+          var panRadio = Array.from(document.querySelectorAll('input[type="radio"], input[type="checkbox"]')).find(x=>/pan/i.test(x.name||x.id||''));
+          if(panRadio){ panRadio.click(); }
+          return !!input;
+        }
+        var n=0; var t=setInterval(function(){ n++; if(tryFill() || n>50){ clearInterval(t); } }, 400);
+      })();
+      true;
+    `;
+  }, [kfinPan]);
 
   return (
     <PaperProvider>
@@ -160,7 +195,7 @@ export default function App() {
               right={() => (
                 <View style={{ flexDirection: "row", alignItems: "center" }}>
                   <Button compact onPress={() => openRegistrar(item)}>Open</Button>
-                  <Button compact onPress={() => previewRegistrar(item)} disabled={loading}>Preview</Button>
+                  <Button compact onPress={() => previewRegistrar(item)} disabled={loading || item.id==='kfintech'}>Preview</Button>
                   <View style={{ width: 12 }} />
                   <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: selectedRegistrar === item.id ? "#4caf50" : "#ccc", marginRight: 8 }} />
                 </View>
@@ -183,6 +218,38 @@ export default function App() {
           <Snackbar visible={!!snack} onDismiss={() => setSnack("")}> {snack} </Snackbar>
         )}
       </View>
+
+      {/* KFinTech Helper Modal (native only) */}
+      <Modal visible={showKfin} animationType="slide" onRequestClose={() => setShowKfin(false)}>
+        <View style={{ flex: 1, paddingTop: Platform.select({ ios: 50, android: 24, default: 16 }) }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 12, paddingBottom: 8 }}>
+            <Button mode="outlined" onPress={() => setShowKfin(false)}>Close</Button>
+            <Button mode="contained" onPress={() => webviewRef.current && webviewRef.current.reload()}>Reload</Button>
+          </View>
+          {Platform.OS !== 'web' ? (
+            <WebView
+              ref={webviewRef}
+              source={{ uri: 'https://kosmic.kfintech.com/ipostatus' }}
+              injectedJavaScript={kfinInjectedScript()}
+              javaScriptEnabled
+              domStorageEnabled
+              startInLoadingState
+              originWhitelist={["*"]}
+              onError={(e) => setError(e.nativeEvent?.description || 'WebView error')}
+            />
+          ) : (
+            <View style={{ padding: 16 }}>
+              <List.Item title="Open KFinTech" description="Web cannot auto-fill due to browser restrictions." right={() => (
+                <Button mode="contained" onPress={() => Linking.openURL('https://kosmic.kfintech.com/ipostatus')}>Open</Button>
+              )} />
+            </View>
+          )}
+          <View style={{ padding: 12 }}>
+            <List.Subheader>Instructions</List.Subheader>
+            <List.Item title={`PAN pre-filled: ${kfinPan}`} description="Select the IPO, solve captcha if shown, and submit to view status." />
+          </View>
+        </View>
+      </Modal>
     </PaperProvider>
   );
 }
