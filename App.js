@@ -1,22 +1,25 @@
 import "react-native-gesture-handler";
 import "react-native-reanimated";
 import React, { useEffect, useState, useCallback } from "react";
-import { View, Platform, StyleSheet, FlatList, Linking, ScrollView } from "react-native";
-import { Provider as PaperProvider, TextInput, Button, List, Snackbar } from "react-native-paper";
+import { View, Platform, StyleSheet, FlatList, Linking, ScrollView, Alert } from "react-native";
+import { Provider as PaperProvider, TextInput, Button, List, Snackbar, MD3LightTheme, MD3DarkTheme } from "react-native-paper";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { StatusBar } from "expo-status-bar";
 import { scrapeAllotment, fetchRegistrarPage } from "./utils/scrape";
 import { REGISTRARS } from "./utils/registrars";
 import RegistrarModal from "./components/RegistrarModal";
 import { getRegistrarConfig } from "./utils/registrarConfigs";
+import * as Clipboard from "expo-clipboard";
+import * as FileSystem from "expo-file-system";
+import * as Sharing from "expo-sharing";
+import { getPans, setPans, addHistoryEntry, getTheme, setTheme, exportAll, importAll } from "./utils/storage";
 
-const STORAGE_KEY = "@ipo_checker_pans";
-
+const STORAGE_KEY = "@ipo_checker_pans"; // deprecated; kept for migration
 const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/i;
 
 export default function App() {
   const [pan, setPan] = useState("");
-  const [pans, setPans] = useState([]);
+  const [pans, setPansState] = useState([]);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
@@ -26,24 +29,31 @@ export default function App() {
   const [modalOpen, setModalOpen] = useState(false);
   const [modalRegistrarId, setModalRegistrarId] = useState(null);
 
+  const [themeMode, setThemeMode] = useState("light");
+
   useEffect(() => {
     (async () => {
       try {
+        // migrate old pans if present
         const raw = await AsyncStorage.getItem(STORAGE_KEY);
-        if (raw) setPans(JSON.parse(raw));
+        if (raw) {
+          const arr = JSON.parse(raw);
+          await setPans(arr);
+          await AsyncStorage.removeItem(STORAGE_KEY);
+        }
+        const storedPans = await getPans();
+        setPansState(storedPans);
+        const theme = await getTheme();
+        setThemeMode(theme);
       } catch (e) {
-        console.warn("Failed to load stored PANs", e);
+        console.warn("Init failed", e);
       }
     })();
   }, []);
 
-  const savePans = useCallback(async (next) => {
-    try {
-      setPans(next);
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch (e) {
-      console.warn("Failed to save PANs", e);
-    }
+  const savePansLocal = useCallback(async (next) => {
+    setPansState(next);
+    await setPans(next);
   }, []);
 
   const addPan = useCallback(() => {
@@ -57,15 +67,15 @@ export default function App() {
       setSnack("PAN already saved");
       return;
     }
-    const next = [cleaned, ...pans].slice(0, 20);
-    savePans(next);
+    const next = [cleaned, ...pans].slice(0, 50);
+    savePansLocal(next);
     setPan("");
-  }, [pan, pans, savePans]);
+  }, [pan, pans, savePansLocal]);
 
   const removePan = useCallback((value) => {
     const next = pans.filter((p) => p !== value);
-    savePans(next);
-  }, [pans, savePans]);
+    savePansLocal(next);
+  }, [pans, savePansLocal]);
 
   const doCheck = useCallback(async (value) => {
     const id = selectedRegistrar;
@@ -74,7 +84,6 @@ export default function App() {
       if (reg) Linking.openURL(reg.statusPage);
       return;
     }
-    // For native: open unified WebView helper modal for all registrars
     setModalRegistrarId(id);
     setModalOpen(true);
   }, [selectedRegistrar]);
@@ -97,10 +106,64 @@ export default function App() {
     }
   }, []);
 
+  const onParsedFromModal = useCallback(async (parsed) => {
+    const reg = REGISTRARS.find(r => r.id === modalRegistrarId);
+    if (reg) {
+      await addHistoryEntry(pan, reg.id, reg.name, parsed);
+    }
+    setResult({ pan, data: parsed, mode: `${modalRegistrarId}-parsed` });
+    setSnack("Parsed result captured");
+  }, [modalRegistrarId, pan]);
+
+  const doExport = useCallback(async () => {
+    try {
+      const content = await exportAll();
+      const fileUri = FileSystem.documentDirectory + "ipo_backup.json";
+      await FileSystem.writeAsStringAsync(fileUri, content, { encoding: FileSystem.EncodingType.UTF8 });
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(fileUri, { mimeType: "application/json" });
+      } else {
+        await Clipboard.setStringAsync(content);
+        setSnack("Sharing not available. Backup copied to clipboard.");
+      }
+    } catch (e) {
+      setError(e.message || "Export failed");
+    }
+  }, []);
+
+  const doImportFromClipboard = useCallback(async () => {
+    try {
+      const text = await Clipboard.getStringAsync();
+      if (!text) { setSnack("Clipboard empty"); return; }
+      await importAll(text);
+      const updated = await getPans();
+      setPansState(updated);
+      setSnack("Import complete");
+    } catch (e) {
+      Alert.alert("Import failed", e.message || String(e));
+    }
+  }, []);
+
+  const toggleTheme = useCallback(async () => {
+    const next = themeMode === "light" ? "dark" : "light";
+    setThemeMode(next);
+    await setTheme(next);
+  }, [themeMode]);
+
+  const theme = themeMode === "dark" ? MD3DarkTheme : MD3LightTheme;
+
   return (
-    <PaperProvider>
+    <PaperProvider theme={theme}>
       <StatusBar style="auto" />
       <View style={styles.container}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+          <Button mode="outlined" onPress={toggleTheme}>{themeMode === 'dark' ? 'Light Mode' : 'Dark Mode'}</Button>
+          <View style={{ flexDirection: 'row' }}>
+            <Button mode="text" onPress={doExport} style={{ marginRight: 8 }}>Export</Button>
+            <Button mode="text" onPress={doImportFromClipboard}>Import from Clipboard</Button>
+          </View>
+        </View>
+
         <TextInput
           mode="outlined"
           label="Enter PAN"
@@ -196,10 +259,7 @@ export default function App() {
           onClose={() => setModalOpen(false)}
           pan={pan}
           config={getRegistrarConfig(modalRegistrarId)}
-          onParsed={(parsed) => {
-            setResult({ pan, data: parsed, mode: `${modalRegistrarId}-parsed` });
-            setSnack("Parsed result captured");
-          }}
+          onParsed={onParsedFromModal}
         />
       )}
     </PaperProvider>

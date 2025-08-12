@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
-import { Modal, Platform, View, ScrollView } from "react-native";
+import { Modal, Platform, View, ScrollView, Linking } from "react-native";
 import { Button, List, TextInput } from "react-native-paper";
 import { WebView } from "react-native-webview";
 
@@ -42,9 +42,7 @@ export default function RegistrarModal({ visible, onClose, config, pan, onParsed
       if (!html) return;
       const parsed = config.parseResult(html);
       onParsed && onParsed(parsed);
-    } catch (err) {
-      // ignore
-    }
+    } catch (err) { /* ignore */ }
   }, [config, onParsed]);
 
   return (
@@ -75,6 +73,12 @@ export default function RegistrarModal({ visible, onClose, config, pan, onParsed
           <View style={{ flexDirection: 'row', marginTop: 8 }}>
             <Button mode="outlined" onPress={onClose} style={{ marginRight: 8 }}>Close</Button>
             <Button mode="contained" onPress={handleAuto} loading={loading}>Fill & Submit</Button>
+          </View>
+          <View style={{ flexDirection: 'row', marginTop: 8 }}>
+            <Button mode="text" onPress={() => webRef.current && webRef.current.goBack()}>Back</Button>
+            <Button mode="text" onPress={() => webRef.current && webRef.current.goForward()}>Forward</Button>
+            <Button mode="text" onPress={() => webRef.current && webRef.current.reload()}>Reload</Button>
+            <Button mode="text" onPress={() => Linking.openURL(config.url)}>Open External</Button>
           </View>
         </View>
         {Platform.OS !== 'web' ? (
