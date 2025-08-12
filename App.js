@@ -5,9 +5,8 @@ import { View, Platform, StyleSheet, FlatList, Linking } from "react-native";
 import { Provider as PaperProvider, TextInput, Button, List, Snackbar } from "react-native-paper";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { StatusBar } from "expo-status-bar";
-import { api, getBaseUrl } from "./utils/api";
-import { scrapeAllotment } from "./utils/scrape";
-import { REGISTRARS as FALLBACK_REGISTRARS } from "./utils/registrars";
+import { scrapeAllotment, fetchRegistrarPage } from "./utils/scrape";
+import { REGISTRARS } from "./utils/registrars";
 
 const STORAGE_KEY = "@ipo_checker_pans";
 
@@ -20,7 +19,7 @@ export default function App() {
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const [snack, setSnack] = useState("");
-  const [registrars, setRegistrars] = useState([]);
+  const [selectedRegistrar, setSelectedRegistrar] = useState(REGISTRARS[0]?.id || "");
 
   useEffect(() => {
     (async () => {
@@ -29,24 +28,6 @@ export default function App() {
         if (raw) setPans(JSON.parse(raw));
       } catch (e) {
         console.warn("Failed to load stored PANs", e);
-      }
-    })();
-  }, []);
-
-  useEffect(() => {
-    // Load registrars from backend if configured, else fallback
-    (async () => {
-      const base = getBaseUrl();
-      if (!base) {
-        setRegistrars(FALLBACK_REGISTRARS);
-        return;
-      }
-      try {
-        const { data } = await api.get("/registrars");
-        setRegistrars(data?.registrars || FALLBACK_REGISTRARS);
-      } catch (e) {
-        console.warn("Failed to load registrars from backend, using fallback", e?.message);
-        setRegistrars(FALLBACK_REGISTRARS);
       }
     })();
   }, []);
@@ -81,40 +62,33 @@ export default function App() {
     savePans(next);
   }, [pans, savePans]);
 
-  const checkAllotment = useCallback(async (value) => {
+  const doCheck = useCallback(async (value) => {
     setLoading(true);
     setError("");
     setResult(null);
     try {
-      const base = getBaseUrl();
-      if (base) {
-        const { data } = await api.get(`/check?pan=${encodeURIComponent(value)}`);
-        setResult({ pan: value, data, mode: "backend" });
-      } else {
-        const data = await scrapeAllotment(value);
-        setResult({ pan: value, data, mode: "direct" });
-      }
+      const data = await scrapeAllotment(value, selectedRegistrar);
+      setResult({ pan: value, data, mode: "direct" });
     } catch (e) {
-      console.warn("Check failed", e?.message || e);
-      setError(e?.response?.data?.message || e?.message || "Something went wrong");
+      setError(e?.message || "Something went wrong");
     } finally {
       setLoading(false);
     }
+  }, [selectedRegistrar]);
+
+  const openRegistrar = useCallback((reg) => {
+    Linking.openURL(reg.statusPage);
   }, []);
 
-  const tryProxyFetch = useCallback(async (url) => {
-    const base = getBaseUrl();
-    if (!base) {
-      setSnack("Backend not configured. Set EXPO_PUBLIC_API_BASE_URL to use proxy.");
-      return;
-    }
+  const previewRegistrar = useCallback(async (reg) => {
     setLoading(true);
     setError("");
+    setResult(null);
     try {
-      const { data } = await api.post("/proxy/fetch", { url, method: "GET" });
-      setResult({ pan: null, data: { preview: data.body?.slice(0, 400), status: data.status, url: data.final_url }, mode: "proxy" });
+      const data = await fetchRegistrarPage(reg.id);
+      setResult({ pan: null, data, mode: "preview" });
     } catch (e) {
-      setError(e?.response?.data?.detail || e?.message || "Proxy fetch failed");
+      setError(e?.message || "Preview failed");
     } finally {
       setLoading(false);
     }
@@ -147,7 +121,7 @@ export default function App() {
                 mode="contained-tonal"
                 onPress={() => {
                   if (pans.length === 0) setSnack("No PAN saved");
-                  else checkAllotment(pans[0]);
+                  else doCheck(pans[0]);
                 }}
                 disabled={loading}
               >
@@ -159,10 +133,10 @@ export default function App() {
             <List.Item
               title={item}
               description={result?.pan === item ? JSON.stringify(result.data) : undefined}
-              onPress={() => checkAllotment(item)}
+              onPress={() => doCheck(item)}
               right={() => (
                 <View style={{ flexDirection: "row" }}>
-                  <Button compact onPress={() => checkAllotment(item)} disabled={loading}>
+                  <Button compact onPress={() => doCheck(item)} disabled={loading}>
                     Check
                   </Button>
                   <Button compact onPress={() => removePan(item)} color="red">
@@ -174,18 +148,21 @@ export default function App() {
           )}
         />
 
-        <List.Subheader>Mainboard IPO Registrars</List.Subheader>
+        <List.Subheader>Select Registrar</List.Subheader>
         <FlatList
-          data={registrars}
+          data={REGISTRARS}
           keyExtractor={(item) => item.id}
           renderItem={({ item }) => (
             <List.Item
               title={item.name}
               description={item.statusPage}
+              onPress={() => setSelectedRegistrar(item.id)}
               right={() => (
-                <View style={{ flexDirection: "row" }}>
-                  <Button compact onPress={() => Linking.openURL(item.statusPage)}>Open</Button>
-                  <Button compact onPress={() => tryProxyFetch(item.statusPage)} disabled={loading}>Proxy</Button>
+                <View style={{ flexDirection: "row", alignItems: "center" }}>
+                  <Button compact onPress={() => openRegistrar(item)}>Open</Button>
+                  <Button compact onPress={() => previewRegistrar(item)} disabled={loading}>Preview</Button>
+                  <View style={{ width: 12 }} />
+                  <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: selectedRegistrar === item.id ? "#4caf50" : "#ccc", marginRight: 8 }} />
                 </View>
               )}
             />
@@ -194,7 +171,7 @@ export default function App() {
 
         {!!result && (
           <List.Section>
-            <List.Subheader>Result Preview ({result.mode})</List.Subheader>
+            <List.Subheader>Result ({result.mode})</List.Subheader>
             <List.Item title={typeof result.data === "string" ? result.data : JSON.stringify(result.data)} />
           </List.Section>
         )}
