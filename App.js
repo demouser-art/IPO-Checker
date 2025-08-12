@@ -1,13 +1,14 @@
 import "react-native-gesture-handler";
 import "react-native-reanimated";
 import React, { useEffect, useState, useCallback, useRef } from "react";
-import { View, Platform, StyleSheet, FlatList, Linking, Modal } from "react-native";
+import { View, Platform, StyleSheet, FlatList, Linking, Modal, ScrollView } from "react-native";
 import { Provider as PaperProvider, TextInput, Button, List, Snackbar } from "react-native-paper";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { StatusBar } from "expo-status-bar";
 import { scrapeAllotment, fetchRegistrarPage } from "./utils/scrape";
 import { REGISTRARS } from "./utils/registrars";
 import { WebView } from "react-native-webview";
+import { fetchKfinIpoOptions, buildKfinInjectScript, parseKfinResult } from "./utils/kfin";
 
 const STORAGE_KEY = "@ipo_checker_pans";
 
@@ -25,6 +26,8 @@ export default function App() {
   // KFin helper modal state
   const [showKfin, setShowKfin] = useState(false);
   const [kfinPan, setKfinPan] = useState("");
+  const [kfinIpos, setKfinIpos] = useState([]);
+  const [kfinSelectedIpo, setKfinSelectedIpo] = useState("");
   const webviewRef = useRef(null);
 
   useEffect(() => {
@@ -76,6 +79,17 @@ export default function App() {
       }
       setKfinPan(value);
       setShowKfin(true);
+      // Fetch IPO options upfront
+      setLoading(true);
+      try {
+        const opts = await fetchKfinIpoOptions();
+        setKfinIpos(opts);
+        if (opts[0]?.text) setKfinSelectedIpo(opts[0].text);
+      } catch (e) {
+        setError("Failed to load IPO list. You can still search manually in the page.");
+      } finally {
+        setLoading(false);
+      }
       return;
     }
 
@@ -110,23 +124,27 @@ export default function App() {
     }
   }, []);
 
-  const kfinInjectedScript = useCallback(() => {
-    const safePan = (kfinPan || "").replace(/'/g, "\'");
-    return `
-      (function(){
-        function setVal(el, val){ if(!el) return; el.value = val; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); }
-        function tryFill(){
-          var input = document.querySelector('input[name*=PAN i], input[id*=PAN i], input[placeholder*=PAN i], input[type="text"]');
-          setVal(input, '${safePan}');
-          // Try choose PAN mode if present
-          var panRadio = Array.from(document.querySelectorAll('input[type="radio"], input[type="checkbox"]')).find(x=>/pan/i.test(x.name||x.id||''));
-          if(panRadio){ panRadio.click(); }
-          return !!input;
-        }
-        var n=0; var t=setInterval(function(){ n++; if(tryFill() || n>50){ clearInterval(t); } }, 400);
-      })();
-      true;
-    `;
+  const handleKfinAuto = useCallback(() => {
+    if (!webviewRef.current) return;
+    if (!kfinPan || !kfinSelectedIpo) {
+      setSnack("Select IPO and ensure PAN is set");
+      return;
+    }
+    const script = buildKfinInjectScript({ pan: kfinPan, ipoText: kfinSelectedIpo });
+    webviewRef.current.injectJavaScript(script);
+  }, [kfinPan, kfinSelectedIpo]);
+
+  const onKfinMessage = useCallback((e) => {
+    try {
+      const data = JSON.parse(e.nativeEvent.data);
+      if (data?.type === 'kfinResult') {
+        const parsed = parseKfinResult(data.html);
+        setResult({ pan: kfinPan, data: parsed, mode: 'kfin-parsed' });
+        setSnack("KFin result parsed");
+      }
+    } catch (err) {
+      // ignore
+    }
   }, [kfinPan]);
 
   return (
@@ -207,7 +225,9 @@ export default function App() {
         {!!result && (
           <List.Section>
             <List.Subheader>Result ({result.mode})</List.Subheader>
-            <List.Item title={typeof result.data === "string" ? result.data : JSON.stringify(result.data)} />
+            <ScrollView style={{ maxHeight: 240 }}>
+              <List.Item title={typeof result.data === "string" ? result.data : JSON.stringify(result.data)} />
+            </ScrollView>
           </List.Section>
         )}
 
@@ -222,20 +242,44 @@ export default function App() {
       {/* KFinTech Helper Modal (native only) */}
       <Modal visible={showKfin} animationType="slide" onRequestClose={() => setShowKfin(false)}>
         <View style={{ flex: 1, paddingTop: Platform.select({ ios: 50, android: 24, default: 16 }) }}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 12, paddingBottom: 8 }}>
-            <Button mode="outlined" onPress={() => setShowKfin(false)}>Close</Button>
-            <Button mode="contained" onPress={() => webviewRef.current && webviewRef.current.reload()}>Reload</Button>
+          <View style={{ paddingHorizontal: 12, paddingBottom: 8 }}>
+            <List.Subheader>KFinTech Auto-fill</List.Subheader>
+            <TextInput
+              mode="outlined"
+              label="PAN"
+              value={kfinPan}
+              onChangeText={setKfinPan}
+              autoCapitalize="characters"
+              style={{ marginBottom: 8 }}
+            />
+            <ScrollView style={{ maxHeight: 180 }}>
+              {kfinIpos.map((it) => (
+                <List.Item
+                  key={it.text}
+                  title={it.text}
+                  onPress={() => setKfinSelectedIpo(it.text)}
+                  right={() => (
+                    <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: kfinSelectedIpo === it.text ? '#4caf50' : '#ccc' }} />
+                  )}
+                />
+              ))}
+            </ScrollView>
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+              <Button mode="outlined" onPress={() => setShowKfin(false)} style={{ marginRight: 8 }}>Close</Button>
+              <Button mode="contained" onPress={handleKfinAuto}>Fill & Submit</Button>
+            </View>
           </View>
           {Platform.OS !== 'web' ? (
             <WebView
               ref={webviewRef}
               source={{ uri: 'https://kosmic.kfintech.com/ipostatus' }}
-              injectedJavaScript={kfinInjectedScript()}
+              injectedJavaScript={buildKfinInjectScript({ pan: kfinPan, ipoText: kfinSelectedIpo })}
               javaScriptEnabled
               domStorageEnabled
               startInLoadingState
               originWhitelist={["*"]}
               onError={(e) => setError(e.nativeEvent?.description || 'WebView error')}
+              onMessage={onKfinMessage}
             />
           ) : (
             <View style={{ padding: 16 }}>
@@ -246,7 +290,7 @@ export default function App() {
           )}
           <View style={{ padding: 12 }}>
             <List.Subheader>Instructions</List.Subheader>
-            <List.Item title={`PAN pre-filled: ${kfinPan}`} description="Select the IPO, solve captcha if shown, and submit to view status." />
+            <List.Item title={`PAN pre-filled: ${kfinPan || '-'} | IPO: ${kfinSelectedIpo || '-'}`} description="Select the IPO, solve captcha if shown, and submit to view status. Parsed preview will appear above when detected." />
           </View>
         </View>
       </Modal>
