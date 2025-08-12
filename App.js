@@ -2,18 +2,19 @@ import "react-native-gesture-handler";
 import "react-native-reanimated";
 import React, { useEffect, useState, useCallback } from "react";
 import { View, Platform, StyleSheet, FlatList, Linking, ScrollView, Alert } from "react-native";
-import { Provider as PaperProvider, TextInput, Button, List, Snackbar, MD3LightTheme, MD3DarkTheme } from "react-native-paper";
+import { Provider as PaperProvider, TextInput, Button, List, Snackbar, MD3LightTheme, MD3DarkTheme, Switch } from "react-native-paper";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { StatusBar } from "expo-status-bar";
 import { scrapeAllotment, fetchRegistrarPage } from "./utils/scrape";
 import { REGISTRARS } from "./utils/registrars";
 import RegistrarModal from "./components/RegistrarModal";
+import BatchModal from "./components/BatchModal";
 import HistoryModal from "./components/HistoryModal";
 import { getRegistrarConfig } from "./utils/registrarConfigs";
 import * as Clipboard from "expo-clipboard";
 import * as FileSystem from "expo-file-system";
 import * as Sharing from "expo-sharing";
-import { getPans, setPans, addHistoryEntry, getTheme, setTheme, exportAll, importAll } from "./utils/storage";
+import { getPans, setPans, addHistoryEntry, getTheme, setTheme, exportAll, importAll, getMask, setMask } from "./utils/storage";
 
 const STORAGE_KEY = "@ipo_checker_pans"; // deprecated; kept for migration
 const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/i;
@@ -34,6 +35,8 @@ export default function App() {
   const [historyPan, setHistoryPan] = useState(null);
 
   const [themeMode, setThemeMode] = useState("light");
+  const [maskOn, setMaskOn] = useState(false);
+  const [batchOpen, setBatchOpen] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -49,6 +52,8 @@ export default function App() {
         setPansState(storedPans);
         const theme = await getTheme();
         setThemeMode(theme);
+        const mk = await getMask();
+        setMaskOn(mk);
       } catch (e) {
         console.warn("Init failed", e);
       }
@@ -154,17 +159,32 @@ export default function App() {
     await setTheme(next);
   }, [themeMode]);
 
+  const toggleMask = useCallback(async () => {
+    const next = !maskOn; setMaskOn(next); await setMask(next);
+  }, [maskOn]);
+
   const theme = themeMode === "dark" ? MD3DarkTheme : MD3LightTheme;
+
+  const renderPan = useCallback((p) => {
+    if (!maskOn) return p;
+    // mask middle of PAN
+    if (p.length < 10) return p.replace(/.(?=.{2})/g, '*');
+    return p.slice(0,3) + '*****' + p.slice(-2);
+  }, [maskOn]);
 
   return (
     <PaperProvider theme={theme}>
       <StatusBar style="auto" />
       <View style={styles.container}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
           <Button mode="outlined" onPress={toggleTheme}>{themeMode === 'dark' ? 'Light Mode' : 'Dark Mode'}</Button>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <List.Subheader>Mask PANs</List.Subheader>
+            <Switch value={maskOn} onValueChange={toggleMask} />
+          </View>
           <View style={{ flexDirection: 'row' }}>
             <Button mode="text" onPress={doExport} style={{ marginRight: 8 }}>Export</Button>
-            <Button mode="text" onPress={doImportFromClipboard}>Import from Clipboard</Button>
+            <Button mode="text" onPress={doImportFromClipboard}>Import</Button>
           </View>
         </View>
 
@@ -178,9 +198,12 @@ export default function App() {
           placeholder="ABCDE1234F"
           style={{ marginBottom: 8 }}
         />
-        <Button mode="contained" onPress={addPan} style={{ marginBottom: 12 }}>
-          Save PAN
-        </Button>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
+          <Button mode="contained" onPress={addPan}>Save PAN</Button>
+          {Platform.OS !== 'web' && (
+            <Button mode="contained-tonal" onPress={() => setBatchOpen(true)}>Batch Assist</Button>
+          )}
+        </View>
 
         <FlatList
           data={pans}
@@ -201,7 +224,7 @@ export default function App() {
           }
           renderItem={({ item }) => (
             <List.Item
-              title={item}
+              title={renderPan(item)}
               description={result?.pan === item ? JSON.stringify(result.data) : undefined}
               onPress={() => doCheck(item)}
               right={() => (
@@ -267,6 +290,21 @@ export default function App() {
           pan={pan}
           config={getRegistrarConfig(modalRegistrarId)}
           onParsed={onParsedFromModal}
+        />
+      )}
+
+      {/* Batch Assist Modal */}
+      {batchOpen && (
+        <BatchModal
+          visible={batchOpen}
+          onClose={() => setBatchOpen(false)}
+          pans={pans}
+          startIndex={0}
+          config={getRegistrarConfig(selectedRegistrar)}
+          onParsedEach={async ({ pan: pn, parsed }) => {
+            const reg = REGISTRARS.find(r => r.id === selectedRegistrar);
+            if (reg) await addHistoryEntry(pn, reg.id, reg.name, parsed);
+          }}
         />
       )}
 

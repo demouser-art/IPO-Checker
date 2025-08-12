@@ -36,7 +36,16 @@ function buildGenericInjectScript({ pan, ipoText }) {
     (function(){
       function setVal(el, val){ if(!el) return; el.value = val; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); }
       function clickEl(el){ if(!el) return; el.click(); el.dispatchEvent(new Event('click', {bubbles:true})); }
+      function findByLabel(regex){
+        var labs = Array.from(document.querySelectorAll('label'));
+        for (var lb of labs){ if (regex.test((lb.innerText||'') + ' ' + (lb.textContent||''))){
+          var forId = lb.getAttribute('for'); if(forId){ var el = document.getElementById(forId); if(el) return el; }
+          var input = lb.querySelector('input,select,textarea'); if(input) return input;
+        } }
+        return null;
+      }
       function pickIpo(){
+        // try select with matching option
         var selects = Array.from(document.querySelectorAll('select'));
         for (var s of selects){
           var options = Array.from(s.options || []);
@@ -44,31 +53,41 @@ function buildGenericInjectScript({ pan, ipoText }) {
           if (!match) match = options.find(o => (o.textContent||'').trim().toLowerCase().includes('${safeIpo}'.toLowerCase()));
           if (match){ s.value = match.value; s.dispatchEvent(new Event('change', {bubbles:true})); return true; }
         }
+        // try label near select
+        var sl = findByLabel(/company|issue|ipo/i);
+        if (sl && sl.tagName === 'SELECT'){
+          var opts = Array.from(sl.options||[]);
+          var m = opts.find(o => (o.textContent||'').toLowerCase().includes('${safeIpo}'.toLowerCase()));
+          if (m){ sl.value = m.value; sl.dispatchEvent(new Event('change', {bubbles:true})); return true; }
+        }
         return false;
       }
       function fillPan(){
         var input = document.querySelector('input[name*=PAN i], input[id*=PAN i], input[placeholder*=PAN i], input[type="text"]');
+        if (!input){ input = findByLabel(/pan/i); }
         setVal(input, '${safePan}');
         var panRadio = Array.from(document.querySelectorAll('input[type="radio"], input[type="checkbox"]').values()).find(x=>/pan/i.test(x.name||x.id||''));
         if (panRadio) clickEl(panRadio);
+        // try Enter to submit if there's no button later
+        if (input){ input.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true})); }
         return !!input;
       }
       function trySubmit(){
-        var btn = Array.from(document.querySelectorAll('button, input[type="submit"], a')).find(x=>/submit|search|view|status|go|check/i.test(x.innerText||x.value||''));
+        var btn = Array.from(document.querySelectorAll('button, input[type="submit"], input[type="button"], a')).find(x=>/submit|search|view|status|go|check|get|find/i.test((x.innerText||x.value||'').toLowerCase()));
         if(btn){ clickEl(btn); return true; }
         return false;
       }
       function extract(){
-        var resultRoot = document.querySelector('#result, .result, #pnlStatus, #ctl00_ContentPlaceHolder1_pnlStatus, table, .status');
+        var resultRoot = document.querySelector('#result, .result, #pnlStatus, #ctl00_ContentPlaceHolder1_pnlStatus, table, .status, #status');
         var html = resultRoot ? resultRoot.outerHTML : document.body.innerHTML;
         try { window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({type:'registrarResult', html: html.slice(0, 200000)})); } catch(e){}
       }
-      var n=0; var t=setInterval(function(){
-        n++;
+      var runs=0; var t=setInterval(function(){
+        runs++;
         pickIpo();
         var ok2 = fillPan();
-        if (ok2) { trySubmit(); }
-        if (n>10) { clearInterval(t); setTimeout(extract, 1500); }
+        trySubmit();
+        if (runs>12) { clearInterval(t); setTimeout(extract, 1800); }
       }, 700);
     })();
     true;
@@ -79,14 +98,26 @@ function parseGenericResult(html){
   try{
     const $ = cheerio.load(html || "");
     let text = "";
-    const firstTable = $("table").first();
-    if (firstTable.length){
-      firstTable.find("tr").each((i, row)=>{
+    const firstNonEmptyTable = (() => {
+      const tables = $("table");
+      for (let i=0;i<tables.length;i++){
+        const t = tables.eq(i);
+        if (t.text().trim().length>10) return t;
+      }
+      return null;
+    })();
+    if (firstNonEmptyTable){
+      firstNonEmptyTable.find("tr").each((i, row)=>{
         const cols = [];
-        $(row).find("th,td").each((j, cell)=>{ cols.push($(cell).text().trim()); });
+        $(row).find("th,td").each((j, cell)=>{ cols.push($(cell).text().replace(/\s+/g,' ').trim()); });
         if(cols.join("").length>0){ text += cols.join(" | ") + "\n"; }
       });
       if (text) return { ok: true, summary: text.trim() };
+    }
+    const statusLike = $("*[id*='status' i], *[class*='status' i]").first();
+    if (statusLike.length){
+      const s = statusLike.text().replace(/\s+/g,' ').trim();
+      if (s) return { ok: true, summary: s.slice(0, 1200) };
     }
     const visible = $("body").text().replace(/\s+/g,' ').trim();
     return { ok: !!visible, summary: visible.slice(0, 1200) };
