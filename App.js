@@ -14,7 +14,8 @@ import { getRegistrarConfig } from "./utils/registrarConfigs";
 import * as Clipboard from "expo-clipboard";
 import * as FileSystem from "expo-file-system";
 import * as Sharing from "expo-sharing";
-import { getPans, setPans, addHistoryEntry, getTheme, setTheme, exportAll, importAll, getMask, setMask } from "./utils/storage";
+import { getPans, setPans, addHistoryEntry, getTheme, setTheme, exportAll, importAll, getMask, setMask, exportHistoryCsvAll } from "./utils/storage";
+import { summarizeParsed } from "./utils/parse";
 
 const STORAGE_KEY = "@ipo_checker_pans"; // deprecated; kept for migration
 const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/i;
@@ -41,7 +42,6 @@ export default function App() {
   useEffect(() => {
     (async () => {
       try {
-        // migrate old pans if present
         const raw = await AsyncStorage.getItem(STORAGE_KEY);
         if (raw) {
           const arr = JSON.parse(raw);
@@ -133,10 +133,26 @@ export default function App() {
         await Sharing.shareAsync(fileUri, { mimeType: "application/json" });
       } else {
         await Clipboard.setStringAsync(content);
-        setSnack("Sharing not available. Backup copied to clipboard.");
+        setSnack("Backup copied to clipboard.");
       }
     } catch (e) {
       setError(e.message || "Export failed");
+    }
+  }, []);
+
+  const doExportHistoryCsv = useCallback(async () => {
+    try {
+      const content = await exportHistoryCsvAll();
+      const fileUri = FileSystem.documentDirectory + "ipo_history.csv";
+      await FileSystem.writeAsStringAsync(fileUri, content, { encoding: FileSystem.EncodingType.UTF8 });
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(fileUri, { mimeType: "text/csv" });
+      } else {
+        await Clipboard.setStringAsync(content);
+        setSnack("CSV copied to clipboard.");
+      }
+    } catch (e) {
+      setError(e.message || "CSV export failed");
     }
   }, []);
 
@@ -171,8 +187,11 @@ export default function App() {
     return p.slice(0,3) + '*****' + p.slice(-2);
   }, [maskOn]);
 
+  const concise = result?.data ? summarizeParsed(result.data) : null;
+
   const renderStructuredResult = (data) => {
-    if (data?.objects && data.objects.length > 0) {
+    if (!data) return null;
+    if (data.objects && data.objects.length > 0) {
       return (
         <List.Section>
           <List.Subheader>Parsed Table</List.Subheader>
@@ -194,6 +213,13 @@ export default function App() {
     );
   };
 
+  const copyConcise = useCallback(async () => {
+    const text = concise?.text || result?.data?.summary || '';
+    if (!text) return;
+    await Clipboard.setStringAsync(text);
+    setSnack('Summary copied');
+  }, [concise, result]);
+
   return (
     <PaperProvider theme={theme}>
       <StatusBar style="auto" />
@@ -204,8 +230,9 @@ export default function App() {
             <List.Subheader>Mask PANs</List.Subheader>
             <Switch value={maskOn} onValueChange={toggleMask} />
           </View>
-          <View style={{ flexDirection: 'row' }}>
-            <Button mode="text" onPress={doExport} style={{ marginRight: 8 }}>Export</Button>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+            <Button mode="text" onPress={doExport} style={{ marginRight: 8 }}>Export JSON</Button>
+            <Button mode="text" onPress={doExportHistoryCsv}>Export CSV</Button>
             <Button mode="text" onPress={doImportFromClipboard}>Import</Button>
           </View>
         </View>
@@ -247,7 +274,7 @@ export default function App() {
           renderItem={({ item }) => (
             <List.Item
               title={renderPan(item)}
-              description={result?.pan === item ? (result?.data?.summary || JSON.stringify(result.data)) : undefined}
+              description={result?.pan === item ? (concise?.text || result?.data?.summary || '') : undefined}
               onPress={() => doCheck(item)}
               right={() => (
                 <View style={{ flexDirection: "row" }}>
@@ -291,6 +318,11 @@ export default function App() {
           <>
             <Divider style={{ marginVertical: 8 }} />
             <List.Subheader>Result ({result.mode}) — {result.pan || ''}</List.Subheader>
+            {concise?.text ? (
+              <List.Item title="Summary" description={concise.text} right={() => (
+                <Button compact onPress={copyConcise}>Copy</Button>
+              )} />
+            ) : null}
             {renderStructuredResult(result.data)}
           </>
         )}
@@ -303,7 +335,6 @@ export default function App() {
         )}
       </View>
 
-      {/* Unified Registrar Helper Modal (native only) */}
       {modalOpen && modalRegistrarId && (
         <RegistrarModal
           visible={modalOpen}
@@ -314,7 +345,6 @@ export default function App() {
         />
       )}
 
-      {/* Batch Assist Modal */}
       {batchOpen && (
         <BatchModal
           visible={batchOpen}
@@ -329,7 +359,6 @@ export default function App() {
         />
       )}
 
-      {/* History Modal */}
       {historyOpen && historyPan && (
         <HistoryModal
           visible={historyOpen}

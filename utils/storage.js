@@ -67,7 +67,45 @@ export async function getRegistrarLastIpo(registrarId) {
   return prefs[registrarId]?.lastIpo || "";
 }
 
-export async function exportAll() {
+function csvEscape(v){
+  if (v == null) return "";
+  const s = String(v);
+  if (/[",\n]/.test(s)) return '"' + s.replace(/"/g,'""') + '"';
+  return s;
+}
+
+export async function exportHistoryCsvAll(){
+  const all = await getHistory();
+  const lines = [
+    ["pan","registrarId","registrarName","timestamp","summary","payloadJson"].join(",")
+  ];
+  const pans = Object.keys(all);
+  for (const pan of pans){
+    for (const it of all[pan]){
+      const ts = new Date(it.ts).toISOString();
+      const summary = typeof it.payload === 'string' ? it.payload : (it.payload?.summary || "");
+      const json = JSON.stringify(it.payload||{});
+      lines.push([csvEscape(pan), csvEscape(it.registrarId), csvEscape(it.registrarName), csvEscape(ts), csvEscape(summary), csvEscape(json)].join(","));
+    }
+  }
+  return lines.join("\n");
+}
+
+export async function exportHistoryCsvForPan(pan){
+  const arr = await getPanHistory(pan);
+  const lines = [
+    ["pan","registrarId","registrarName","timestamp","summary","payloadJson"].join(",")
+  ];
+  for (const it of arr){
+    const ts = new Date(it.ts).toISOString();
+    const summary = typeof it.payload === 'string' ? it.payload : (it.payload?.summary || "");
+    const json = JSON.stringify(it.payload||{});
+    lines.push([csvEscape(pan), csvEscape(it.registrarId), csvEscape(it.registrarName), csvEscape(ts), csvEscape(summary), csvEscape(json)].join(","));
+  }
+  return lines.join("\n");
+}
+
+export async function exportAll(){
   const pans = await getPans();
   const history = await getHistory();
   const theme = await getTheme();
@@ -75,10 +113,10 @@ export async function exportAll() {
   const prefs = await getRegistrarPrefs();
   return JSON.stringify({ pans, history, theme, mask, prefs }, null, 2);
 }
-export async function importAll(jsonStr) {
+export async function importAll(jsonStr){
   const data = JSON.parse(jsonStr);
   if (Array.isArray(data.pans)) await setPans(data.pans);
-  if (data.history && typeof data.history === "object") await AsyncStorage.setItem(HISTORY_KEY, JSON.stringify(data.history));
+  if (data.history && typeof data.history === 'object') await AsyncStorage.setItem(HISTORY_KEY, JSON.stringify(data.history));
   if (typeof data.theme === 'string') await setTheme(data.theme);
   if (typeof data.mask === 'boolean') await setMask(data.mask);
   if (data.prefs && typeof data.prefs === 'object') await AsyncStorage.setItem(REG_PREFS_KEY, JSON.stringify(data.prefs));
