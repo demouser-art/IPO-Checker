@@ -9,7 +9,8 @@ module.exports = {
     assetBundlePatterns: ["**/*"],
     ios: { supportsTablet: true },
     android: {
-      package: "com.example.ipochecker"
+      package: "com.example.ipochecker",
+      usesCleartextTraffic: true
     },
     web: { bundler: "metro" },
     extra: {
