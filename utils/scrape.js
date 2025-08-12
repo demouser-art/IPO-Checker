@@ -5,7 +5,7 @@ import { REGISTRARS } from "./registrars";
 
 const DEFAULT_HEADERS = {
   "User-Agent": "Mozilla/5.0 (Linux; Android 12; RN-Expo) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0 Mobile Safari/537.36",
-  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/ *;q=0.8"
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
 };
 
 // Minimal per-registrar scraper stubs. Real flows often need POST and captcha; we return a preview.
