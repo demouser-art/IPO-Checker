@@ -1,12 +1,13 @@
 import "react-native-gesture-handler";
 import "react-native-reanimated";
 import React, { useEffect, useState, useCallback } from "react";
-import { View, Platform, StyleSheet, FlatList } from "react-native";
+import { View, Platform, StyleSheet, FlatList, Linking } from "react-native";
 import { Provider as PaperProvider, TextInput, Button, List, Snackbar } from "react-native-paper";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { StatusBar } from "expo-status-bar";
 import { api, getBaseUrl } from "./utils/api";
 import { scrapeAllotment } from "./utils/scrape";
+import { REGISTRARS as FALLBACK_REGISTRARS } from "./utils/registrars";
 
 const STORAGE_KEY = "@ipo_checker_pans";
 
@@ -19,6 +20,7 @@ export default function App() {
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const [snack, setSnack] = useState("");
+  const [registrars, setRegistrars] = useState([]);
 
   useEffect(() => {
     (async () => {
@@ -27,6 +29,24 @@ export default function App() {
         if (raw) setPans(JSON.parse(raw));
       } catch (e) {
         console.warn("Failed to load stored PANs", e);
+      }
+    })();
+  }, []);
+
+  useEffect(() => {
+    // Load registrars from backend if configured, else fallback
+    (async () => {
+      const base = getBaseUrl();
+      if (!base) {
+        setRegistrars(FALLBACK_REGISTRARS);
+        return;
+      }
+      try {
+        const { data } = await api.get("/registrars");
+        setRegistrars(data?.registrars || FALLBACK_REGISTRARS);
+      } catch (e) {
+        console.warn("Failed to load registrars from backend, using fallback", e?.message);
+        setRegistrars(FALLBACK_REGISTRARS);
       }
     })();
   }, []);
@@ -77,6 +97,24 @@ export default function App() {
     } catch (e) {
       console.warn("Check failed", e?.message || e);
       setError(e?.response?.data?.message || e?.message || "Something went wrong");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const tryProxyFetch = useCallback(async (url) => {
+    const base = getBaseUrl();
+    if (!base) {
+      setSnack("Backend not configured. Set EXPO_PUBLIC_API_BASE_URL to use proxy.");
+      return;
+    }
+    setLoading(true);
+    setError("");
+    try {
+      const { data } = await api.post("/proxy/fetch", { url, method: "GET" });
+      setResult({ pan: null, data: { preview: data.body?.slice(0, 400), status: data.status, url: data.final_url }, mode: "proxy" });
+    } catch (e) {
+      setError(e?.response?.data?.detail || e?.message || "Proxy fetch failed");
     } finally {
       setLoading(false);
     }
@@ -135,6 +173,31 @@ export default function App() {
             />
           )}
         />
+
+        <List.Subheader>Mainboard IPO Registrars</List.Subheader>
+        <FlatList
+          data={registrars}
+          keyExtractor={(item) => item.id}
+          renderItem={({ item }) => (
+            <List.Item
+              title={item.name}
+              description={item.statusPage}
+              right={() => (
+                <View style={{ flexDirection: "row" }}>
+                  <Button compact onPress={() => Linking.openURL(item.statusPage)}>Open</Button>
+                  <Button compact onPress={() => tryProxyFetch(item.statusPage)} disabled={loading}>Proxy</Button>
+                </View>
+              )}
+            />
+          )}
+        />
+
+        {!!result && (
+          <List.Section>
+            <List.Subheader>Result Preview ({result.mode})</List.Subheader>
+            <List.Item title={typeof result.data === "string" ? result.data : JSON.stringify(result.data)} />
+          </List.Section>
+        )}
 
         {!!error && (
           <Snackbar visible={!!error} onDismiss={() => setError("")}> {error} </Snackbar>
